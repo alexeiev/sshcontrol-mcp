@@ -1,0 +1,6 @@
+schema_version: 1
+id: linux.catalog_ci_preview
+description: "Mostra o uso de disco em um cenário de teste do catálogo."
+effect: read
+target: linux-preview
+command: [df, -h]
