@@ -13,13 +13,18 @@ CATALOG = Path(__file__).resolve().parents[1] / "catalog"
 ID = re.compile(r"[a-z][a-z0-9_]{0,31}\.[a-z][a-z0-9_]{0,31}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 TAG = re.compile(r"catalog-[0-9a-f]{40}")
+MAX_RELEASE_FILE_BYTES = 1 << 20
 META_FIELDS = {"version", "description", "effect", "requirements", "author"}
 
 
-def regular(path):
+def regular(path, limit=None):
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"{path}: esperado um arquivo regular")
-    return path.read_bytes()
+    with path.open("rb") as source:
+        data = source.read() if limit is None else source.read(limit + 1)
+    if limit is not None and len(data) > limit:
+        raise ValueError(f"{path}: excede o limite de 1 MiB")
+    return data
 
 
 def entries():
@@ -36,8 +41,8 @@ def entries():
             raise ValueError(f"{path}: todos os metadados devem ser textos não vazios")
         if not VERSION.fullmatch(metadata["version"]) or metadata["effect"] not in {"read", "write"}:
             raise ValueError(f"{path}: versão ou efeito inválido")
-        action = regular(path / "action.yaml")
-        role = regular(path / "role.yaml")
+        action = regular(path / "action.yaml", MAX_RELEASE_FILE_BYTES)
+        role = regular(path / "role.yaml", MAX_RELEASE_FILE_BYTES)
         header = [
             "schema_version: 1",
             f"id: {path.name}",
@@ -46,11 +51,6 @@ def entries():
         ]
         if not action.startswith(("\n".join(header) + "\n").encode()):
             raise ValueError(f"{path}: cabeçalho da action diverge dos metadados")
-        access_line = role.decode("utf-8").split("\n", 1)[0]
-        if access_line not in {"access: read_only", "access: read_write"} or (
-            metadata["effect"] == "write" and access_line != "access: read_write"
-        ):
-            raise ValueError(f"{path}: acesso da role incompatível")
         yield path, metadata, action, role
 
 
@@ -60,20 +60,22 @@ def build(tag, directory):
     if directory.exists() and any(directory.iterdir()):
         raise ValueError(f"{directory}: use um diretório de saída vazio")
     checked = list(entries())
-    directory.mkdir(parents=True, exist_ok=True)
     index = {"schema_version": 1, "release": tag, "actions": []}
     for path, metadata, action, role in checked:
-        (directory / f"{path.name}.yaml").write_bytes(action)
-        (directory / f"{path.name}.role.yaml").write_bytes(role)
         index["actions"].append({
             "id": path.name,
             **metadata,
             "action_sha256": hashlib.sha256(action).hexdigest(),
             "role_sha256": hashlib.sha256(role).hexdigest(),
         })
-    (directory / "index.json").write_text(
-        json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    encoded = (json.dumps(index, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if len(encoded) > MAX_RELEASE_FILE_BYTES:
+        raise ValueError("index.json: excede o limite de 1 MiB")
+    directory.mkdir(parents=True, exist_ok=True)
+    for path, _, action, role in checked:
+        (directory / f"{path.name}.yaml").write_bytes(action)
+        (directory / f"{path.name}.role.yaml").write_bytes(role)
+    (directory / "index.json").write_bytes(encoded)
 
 
 def prepare_fixtures(directory):

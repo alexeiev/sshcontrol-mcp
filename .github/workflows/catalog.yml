@@ -27,7 +27,7 @@ jobs:
         with:
           go-version-file: sc-validator/go.mod
           cache-dependency-path: sc-validator/go.sum
-      - name: Validar o índice e as amostras
+      - name: Validar o índice, as roles e as amostras
         run: |
           python3 scripts/catalog.py build "catalog-${GITHUB_SHA}" "${RUNNER_TEMP}/catalog-assets"
           python3 scripts/catalog.py prepare-fixtures "${RUNNER_TEMP}/catalog-fixtures"
@@ -37,6 +37,7 @@ jobs:
           mv sc-validator/catalog "${RUNNER_TEMP}/pinned-catalog"
           mv "${RUNNER_TEMP}/validator-catalog" sc-validator/catalog
           cd sc-validator
+          go run ../scripts/validate_role.go "${RUNNER_TEMP}/catalog-assets"
           go test ./catalog -run '^TestCatalogFixtures$'
 
   publish:
@@ -58,5 +59,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="catalog-${GITHUB_SHA}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag já publicada."
+            exit 0
+          fi
+          tip=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "Publicação ignorada porque main avançou para $tip."
+            exit 0
+          fi
           gh release create "$tag" "${RUNNER_TEMP}/catalog-assets/"* \
             --target "$GITHUB_SHA" --latest --title "$tag" --generate-notes

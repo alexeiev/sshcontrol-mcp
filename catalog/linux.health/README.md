@@ -20,4 +20,4 @@ sc ai action validate catalog/linux.health/action.yaml
 sc ai action validate catalog/linux.health/action.yaml --sample catalog/linux.health/fixtures/stdout.txt
 ```
 
-A amostra fictícia retorna `ok` e preserva o texto de `uptime`. O [resultado esperado](fixtures/expected.json) registra o envelope do interpretador. Confira as instruções de revisão e instalação no [README do catálogo](../README.md).
+A amostra fictícia retorna `ok` e preserva o texto de `uptime`. O [resultado esperado](fixtures/expected.json) registra o envelope do interpretador. Confira as instruções de revisão e instalação no [README do catálogo](../../README.md).
