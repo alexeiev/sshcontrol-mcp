@@ -1,0 +1,15 @@
+schema_version: 1
+id: linux.connected_users
+description: Conta nomes distintos de usuários com sessões registradas por who em cada host Linux.
+examples:
+  - "Quantos usuários estão conectados nos hosts Linux?"
+effect: read
+target: linux-users
+timeout: 30s
+command:
+  - sh
+  - -c
+  - >-
+    sessions=$(who) || exit 1; printf '%s\n' "$sessions" | awk 'NF && !seen[$1]++ {count++} END {print count+0}'
+output:
+  format: text
