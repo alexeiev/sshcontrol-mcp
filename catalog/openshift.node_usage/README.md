@@ -1,5 +1,7 @@
 # Uso de CPU dos nós do OpenShift
 
+Autor: @alexeiev
+
 A action atende ao pedido «Valida o uso nos nós do OpenShift de produção». Executa `oc --context=… adm top nodes` no host administrativo e consulta as métricas do cluster. Usa o percentual inteiro de CPU exibido pelo `oc` e destaca os nós com uso estritamente acima de `cpu_limit`, cujo padrão é 80.
 
 O usuário SSH precisa ter acesso ao `oc` e à configuração do contexto no host administrativo. O cluster precisa ter métricas disponíveis e a identidade do contexto precisa ter acesso de leitura às estatísticas dos nós. O procedimento oficial do OpenShift 4.20 lista a permissão `cluster-reader` e as métricas instaladas como pré-requisitos. Confira se a versão do `oc` produz as colunas `NAME` e `CPU(%)` usadas pela action. [Documentação de nós do OpenShift 4.20](https://docs.redhat.com/en/documentation/openshift_container_platform/4.20/html/nodes/working-with-nodes)

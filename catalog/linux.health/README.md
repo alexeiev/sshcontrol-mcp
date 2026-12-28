@@ -1,5 +1,7 @@
 # Saúde dos hosts Linux
 
+Autor: @alexeiev
+
 Executa `uptime` uma vez por host e retorna o tempo de atividade e a carga média de 1, 5 e 15 minutos. O utilitário precisa estar disponível no `PATH` do usuário SSH. Basta permissão para executar a consulta. O comando de coleta apenas lê dados do sistema.
 
 ## Vínculo local

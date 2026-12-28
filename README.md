@@ -1,9 +1,9 @@
 # Catálogo público de actions do sshControl
 
-| Action | Efeito | O que coleta |
-| --- | --- | --- |
-| [`linux.health`](catalog/linux.health/README.md) | Leitura | Tempo de atividade e carga média em hosts Linux. |
-| [`openshift.node_usage`](catalog/openshift.node_usage/README.md) | Leitura | CPU dos nós do OpenShift, com destaque acima de um limite ajustável. |
+| Action | Autor | Efeito | O que coleta |
+| --- | --- | --- | --- |
+| [`linux.health`](catalog/linux.health/README.md) | @alexeiev | Leitura | Tempo de atividade e carga média em hosts Linux. |
+| [`openshift.node_usage`](catalog/openshift.node_usage/README.md) | @alexeiev | Leitura | CPU dos nós do OpenShift, com destaque acima de um limite ajustável. |
 
 ## Consultar e instalar
 
@@ -19,7 +19,7 @@ sc ai catalog install linux.health
 
 ## Contribuir
 
-Inclua em `catalog/<id>/` a definição `action.yaml`, o exemplo fictício `role.yaml`, os metadados em `metadata.json`, um README e as amostras `fixtures/stdout.txt` e `fixtures/expected.json`. Use `fixtures/parameters.json` quando a amostra precisar de parâmetros explícitos. Declare a versão da entrada, o efeito, os requisitos e o autor nos metadados. Use o cabeçalho dos exemplos para manter o índice e o YAML em sincronia. A definição começa com `schema_version`, `id`, `effect` e `description`, nessa ordem. A descrição usa aspas duplas e coincide com os metadados. A role exige `access` e exatamente um seletor entre `host`, `hosts` e `tags`.
+Inclua em `catalog/<id>/` a definição `action.yaml`, o exemplo fictício `role.yaml`, os metadados em `metadata.json`, um README e as amostras `fixtures/stdout.txt` e `fixtures/expected.json`. Use `fixtures/parameters.json` quando a amostra precisar de parâmetros explícitos. Declare a versão da entrada, o efeito, os requisitos e o autor nos metadados. Em `metadata.json`, use o login do GitHub sem `@`. No README da action, indique `Autor: @seu-usuario`. Use o cabeçalho dos exemplos para manter o índice e o YAML em sincronia. A definição começa com `schema_version`, `id`, `effect` e `description`, nessa ordem. A descrição usa aspas duplas e coincide com os metadados. A role exige `access` e exatamente um seletor entre `host`, `hosts` e `tags`.
 
 Use nomes fictícios de hosts e contextos nos exemplos e dados sintéticos nas amostras. Descreva o comando, os efeitos e as permissões no README da entrada. Antes do PR, gere os arquivos em um diretório vazio.
 
