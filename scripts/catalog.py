@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera os arquivos de lançamento e prepara os dados do teste de amostras."""
+"""Valida as fontes das actions e gera os arquivos da publicação."""
 
 import argparse
 import hashlib
@@ -8,103 +8,37 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 
-CATALOG = Path(__file__).resolve().parents[1] / "catalog"
 ID = re.compile(r"[a-z][a-z0-9_]{0,31}\.[a-z][a-z0-9_]{0,31}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 SHA = re.compile(r"[0-9a-f]{40}")
 TAG = re.compile(r"catalog-[0-9a-f]{40}")
-CHANGE_HEADING = re.compile(r"^##[ \t]+(.+)$")
-MAX_RELEASE_FILE_BYTES = 1 << 20
-MAX_VERSION_LENGTH = 170
+LOGIN = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?"
+AUTHOR = re.compile(rf"Autor: \[@({LOGIN})\]\(https://github\.com/\1\)")
+SECTION = re.compile(r"^##[ \t]+(.+?)\s*$")
+HISTORY_TITLE = re.compile(r"^###[ \t]+([^\s]+)[ \t]*$")
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+SOURCE_FILES = {"action.yaml", "role.yaml", "README.md"}
+REVIEW_SECTIONS = {"Histórico", "Amostra", "Parâmetros da amostra"}
+MAX_FILE_BYTES = 1 << 20
 MAX_CHANGELOG_BYTES = 32 << 10
-META_FIELDS = {"version", "description", "effect", "requirements", "author"}
+MAX_VERSION_LENGTH = 170
 
 
-def regular(path, limit=None):
+def regular(path, limit=MAX_FILE_BYTES):
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"{path}: esperado um arquivo regular")
     with path.open("rb") as source:
-        data = source.read() if limit is None else source.read(limit + 1)
-    if limit is not None and len(data) > limit:
-        label = "1 MiB" if limit == MAX_RELEASE_FILE_BYTES else "32 KiB"
-        raise ValueError(f"{path}: excede o limite de {label}")
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{path}: excede o limite de {limit} bytes")
     return data
 
 
-def changelog(path, version):
-    data = regular(path, MAX_CHANGELOG_BYTES)
-    try:
-        lines = data.decode("utf-8").splitlines()
-    except UnicodeDecodeError as error:
-        raise ValueError(f"{path}: esperado texto UTF-8") from error
-    headings = [(i, match[1]) for i, line in enumerate(lines) if (match := CHANGE_HEADING.match(line))]
-    if not headings or headings[0][1].strip() != version:
-        raise ValueError(f"{path}: o primeiro título de versão deve ser ## {version}")
-    start = headings[0][0] + 1
-    end = headings[1][0] if len(headings) > 1 else len(lines)
-    if not any(line.strip() for line in lines[start:end]):
-        raise ValueError(f"{path}: a versão {version} precisa de uma descrição")
-    return data
-
-
-def entries():
-    directories = sorted(CATALOG.iterdir())
-    if not directories:
-        raise ValueError("catálogo vazio")
-    for path in directories:
-        if path.is_symlink() or not path.is_dir() or not ID.fullmatch(path.name):
-            raise ValueError(f"{path}: esperado um diretório com ID namespace.nome")
-        metadata = json.loads(regular(path / "metadata.json"))
-        if not isinstance(metadata, dict) or set(metadata) != META_FIELDS:
-            raise ValueError(f"{path}: campos inesperados em metadata.json")
-        if any(not isinstance(value, str) or not value.strip() for value in metadata.values()):
-            raise ValueError(f"{path}: todos os metadados devem ser textos não vazios")
-        version_tuple(metadata["version"])
-        if metadata["effect"] not in {"read", "write"}:
-            raise ValueError(f"{path}: versão ou efeito inválido")
-        action = regular(path / "action.yaml", MAX_RELEASE_FILE_BYTES)
-        role = regular(path / "role.yaml", MAX_RELEASE_FILE_BYTES)
-        header = [
-            "schema_version: 1",
-            f"id: {path.name}",
-            f"effect: {metadata['effect']}",
-            "description: " + json.dumps(metadata["description"], ensure_ascii=False),
-        ]
-        if not action.startswith(("\n".join(header) + "\n").encode()):
-            raise ValueError(f"{path}: cabeçalho da action diverge dos metadados")
-        notes = changelog(path / "CHANGELOG.md", metadata["version"])
-        yield path, metadata, action, role, notes
-
-
-def build(tag, directory):
-    if not TAG.fullmatch(tag):
-        raise ValueError("a tag deve ser catalog- seguida do SHA Git completo em minúsculas")
-    if directory.exists() and any(directory.iterdir()):
-        raise ValueError(f"{directory}: use um diretório de saída vazio")
-    checked = list(entries())
-    index = {"schema_version": 1, "release": tag, "actions": []}
-    for path, metadata, action, role, _ in checked:
-        index["actions"].append({
-            "id": path.name,
-            **metadata,
-            "action_sha256": hashlib.sha256(action).hexdigest(),
-            "role_sha256": hashlib.sha256(role).hexdigest(),
-        })
-    encoded = (json.dumps(index, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    if len(encoded) > MAX_RELEASE_FILE_BYTES:
-        raise ValueError("index.json: excede o limite de 1 MiB")
-    directory.mkdir(parents=True, exist_ok=True)
-    for path, _, action, role, notes in checked:
-        (directory / f"{path.name}.yaml").write_bytes(action)
-        (directory / f"{path.name}.role.yaml").write_bytes(role)
-        (directory / f"{path.name}.changes.txt").write_bytes(notes)
-    (directory / "index.json").write_bytes(encoded)
-
-
-def git(*args):
-    return subprocess.check_output(["git", "-C", CATALOG.parent, *args])
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
 
 
 def version_tuple(version):
@@ -113,77 +47,278 @@ def version_tuple(version):
     return tuple(map(int, version.split(".")))
 
 
-def check_versions(base):
+def readme_sections(text):
+    sections = {"": []}
+    title = ""
+    fence = None
+    comment = False
+    for line in text.splitlines(keepends=True):
+        bare = line.rstrip("\r\n")
+        if fence is None and (comment or bare.lstrip().startswith("<!--")):
+            comment = "-->" not in bare
+            continue
+        marker = FENCE.fullmatch(bare)
+        if marker:
+            sign, tail = marker.groups()
+            if fence is None:
+                fence = sign
+            elif sign[0] == fence[0] and len(sign) >= len(fence) and not tail.strip():
+                fence = None
+        elif fence is None and (heading := SECTION.fullmatch(bare)):
+            title = heading[1]
+            if title in REVIEW_SECTIONS and title in sections:
+                raise ValueError(f"seção repetida: {title}")
+            sections.setdefault(title, [])
+            continue
+        sections[title].append(line)
+    if fence is not None:
+        raise ValueError("bloco de código sem fechamento")
+    return sections
+
+
+def readme_field(prelude, field):
+    values = [line.strip() for line in prelude if line.startswith(field + ":")]
+    if len(values) != 1:
+        raise ValueError(f"preencha uma única linha {field}: no README.md")
+    return values[0]
+
+
+def code_block(sections, name, accepted_languages):
+    if name not in sections:
+        return None
+    lines = sections[name][:]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if not lines:
+        return None
+    opening = FENCE.fullmatch(lines[0].rstrip("\r\n"))
+    closing = FENCE.fullmatch(lines[-1].rstrip("\r\n"))
+    if (len(lines) < 3 or not opening or not closing
+            or opening[2].strip() not in accepted_languages
+            or closing[2].strip() or closing[1][0] != opening[1][0]
+            or len(closing[1]) < len(opening[1])):
+        raise ValueError(f"## {name} deve conter um bloco de código no formato esperado")
+    for line in lines[1:-1]:
+        marker = FENCE.fullmatch(line.rstrip("\r\n"))
+        if marker and marker[1][0] == opening[1][0] and len(marker[1]) >= len(opening[1]) and not marker[2].strip():
+            raise ValueError(f"## {name} deve conter um único bloco de código")
+    code = "".join(lines[1:-1])
+    return code.encode() if code.strip() else None
+
+
+def readme_data(source, action_id):
+    sections = readme_sections(source.decode("utf-8"))
+    prelude = sections[""]
+    author = AUTHOR.fullmatch(readme_field(prelude, "Autor"))
+    if not author or author[1].lower() == "seu-usuario":
+        raise ValueError("use Autor: [@seu-login](https://github.com/seu-login) com seu login real")
+    requirements = readme_field(prelude, "Requisitos").partition(":")[2].strip()
+    if not requirements or requirements == "PREENCHER":
+        raise ValueError("descreva os requisitos da action na linha Requisitos:")
+
+    history = sections.get("Histórico", [])
+    titles = [(i, heading[1]) for i, line in enumerate(history)
+              if (heading := HISTORY_TITLE.fullmatch(line.rstrip("\r\n")))]
+    if not titles or any(line.strip() for line in history[:titles[0][0]]):
+        raise ValueError("inicie ## Histórico com ### X.Y.Z e descreva a versão")
+    versions = [version_tuple(version) for _, version in titles]
+    if any(current <= previous for current, previous in zip(versions, versions[1:])):
+        raise ValueError("liste as versões do histórico da mais nova para a mais antiga")
+    for (start, version), end in zip(titles, [i for i, _ in titles[1:]] + [len(history)]):
+        if not any(line.strip() for line in history[start+1:end]):
+            raise ValueError(f"descreva as mudanças da versão {version}")
+        history[start] = f"## {version}\n"
+    notes = (f"# Histórico de {action_id}\n\n" + "".join(history).strip() + "\n").encode()
+    if len(notes) > MAX_CHANGELOG_BYTES:
+        raise ValueError("o histórico excede 32 KiB")
+    sample = code_block(sections, "Amostra", {"", "text", "txt"})
+    parameters = code_block(sections, "Parâmetros da amostra", {"json"})
+    return titles[0][1], author[1], requirements, notes, sample, parameters
+
+
+def check_entries(source, validator):
+    catalog = source / "catalog"
+    if catalog.is_symlink() or not catalog.is_dir():
+        raise ValueError(f"{catalog}: esperado um diretório regular")
+    directories = sorted(catalog.iterdir())
+    if not directories:
+        raise ValueError("catálogo vazio")
+    for entry in directories:
+        if entry.is_symlink() or not entry.is_dir() or not ID.fullmatch(entry.name):
+            raise ValueError(f"{entry}: esperado um diretório com ID namespace.nome")
+        try:
+            yield check_entry(entry, validator)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"{entry.name}: {error}") from error
+
+
+def check_entry(entry, validator):
+    names = {path.name for path in entry.iterdir()}
+    if names != SOURCE_FILES:
+        raise ValueError("a entrada deve conter action.yaml, role.yaml e README.md")
+    action_path = entry / "action.yaml"
+    role_path = entry / "role.yaml"
+    action, role = regular(action_path), regular(role_path)
+    version, author, requirements, notes, sample, parameters = readme_data(
+        regular(entry / "README.md"), entry.name,
+    )
+    with tempfile.TemporaryDirectory(prefix="sc-fixture-") as scratch:
+        args = [str(validator), str(action_path), str(role_path)]
+        if sample is None and parameters is not None:
+            args.append("-")
+        for name, data in (("stdout.txt", sample), ("parameters.json", parameters)):
+            if data is not None:
+                path = Path(scratch) / name
+                path.write_bytes(data)
+                args.append(str(path))
+        validated = subprocess.run(args, capture_output=True, check=False, timeout=30)
+        if validated.returncode:
+            raise ValueError(validated.stderr.decode("utf-8", errors="replace").strip()
+                             or "o validador Go recusou a entrada")
+        check = json.loads(validated.stdout)
+
+    if check["id"] != entry.name:
+        raise ValueError("o ID em action.yaml deve coincidir com o diretório")
+    metadata = {
+        "version": version,
+        "description": check["description"],
+        "effect": check["effect"],
+        "requirements": requirements,
+        "author": author,
+    }
+    return entry.name, metadata, action, role, notes, check["sample"].encode(), check["result"], parameters
+
+
+def git(source, *args):
+    return subprocess.check_output(["git", "-C", str(source), *args])
+
+
+def require_base(source, base):
     if not SHA.fullmatch(base):
         raise ValueError("informe o SHA Git completo da revisão base")
-    checked = list(entries())
+    if base != "0" * 40:
+        git(source, "rev-parse", "--verify", f"{base}^{{commit}}")
+
+
+def check_pr(source, base):
+    require_base(source, base)
     if base == "0" * 40:
+        raise ValueError("informe o commit base do PR")
+    changes = git(source, "diff", "--name-status", "-z", "--no-renames", base, "HEAD")
+    parts = changes.decode("utf-8").split("\0")[:-1]
+    ids = set()
+    for change, path in zip(parts[::2], parts[1::2]):
+        segments = path.split("/")
+        if (change not in {"A", "M"} or len(segments) != 3 or segments[0] != "catalog"
+                or not ID.fullmatch(segments[1]) or segments[2] not in SOURCE_FILES):
+            raise ValueError(f"o PR para review deve alterar somente os três arquivos de uma action: {path!r}")
+        ids.add(segments[1])
+    if len(ids) != 1:
+        raise ValueError("envie uma action por PR para review")
+
+
+def check_versions(source, base, entries):
+    require_base(source, base)
+    if base == "0" * 40 or not git(source, "ls-tree", "--name-only", base, "--", "catalog"):
         return
-    git("rev-parse", "--verify", f"{base}^{{commit}}")
-    if not git("ls-tree", "--name-only", base, "--", "catalog"):
-        return
-    previous_ids = set(git("ls-tree", "--name-only", "-z", f"{base}:catalog").split(b"\0"))
-    for path, metadata, action, role, _ in checked:
-        if path.name.encode() not in previous_ids:
+    previous_ids = set(git(source, "ls-tree", "--name-only", "-z", f"{base}:catalog").split(b"\0"))
+    for action_id, metadata, action, role, notes, *_ in entries:
+        if action_id.encode() not in previous_ids:
             continue
-        base_path = f"{base}:catalog/{path.name}"
-        previous = json.loads(git("show", f"{base_path}/metadata.json"))
-        current_version = version_tuple(metadata["version"])
-        previous_version = version_tuple(previous["version"])
-        if current_version < previous_version:
-            raise ValueError(f"{path.name}: versão {metadata['version']} precede {previous['version']}")
-        changed = (
-            action != git("show", f"{base_path}/action.yaml")
-            or role != git("show", f"{base_path}/role.yaml")
-            or any(metadata[field] != previous[field] for field in ("description", "effect", "requirements"))
-        )
-        if changed and current_version == previous_version:
-            raise ValueError(f"{path.name}: conteúdo distribuído mudou. Aumente a versão {metadata['version']}.")
+        old = f"{base}:catalog/{action_id}"
+        previous_files = git(source, "ls-tree", "--name-only", "-z", old).split(b"\0")
+        if b"metadata.json" in previous_files:
+            previous = json.loads(git(source, "show", f"{old}/metadata.json"))
+            old_version, old_requirements = previous["version"], previous["requirements"]
+            old_notes = git(source, "show", f"{old}/CHANGELOG.md")
+        else:
+            old_version, _, old_requirements, old_notes, *_ = readme_data(
+                git(source, "show", f"{old}/README.md"), action_id,
+            )
+        current, previous = version_tuple(metadata["version"]), version_tuple(old_version)
+        if current < previous:
+            raise ValueError(f"{action_id}: versão {metadata['version']} precede {old_version}")
+        removed = history_versions(old_notes) - history_versions(notes)
+        if removed:
+            versions = ", ".join(sorted(removed, key=version_tuple))
+            raise ValueError(f"{action_id}: preserve as versões anteriores no histórico: {versions}")
+        changed = (action != git(source, "show", f"{old}/action.yaml")
+                   or role != git(source, "show", f"{old}/role.yaml")
+                   or metadata["requirements"] != old_requirements)
+        if changed and current == previous:
+            raise ValueError(f"{action_id}: conteúdo distribuído mudou. Aumente a versão {old_version} no README.")
 
 
-def prepare_fixtures(directory):
+def history_versions(notes):
+    return {heading[1] for line in notes.decode("utf-8").splitlines()
+            if (heading := SECTION.fullmatch(line)) and VERSION.fullmatch(heading[1])}
+
+
+def prepare_directory(directory):
     if directory.exists() and any(directory.iterdir()):
         raise ValueError(f"{directory}: use um diretório de saída vazio")
-    for path, metadata, action, _, _ in entries():
-        source_fixture = path / "fixtures"
-        if source_fixture.is_symlink() or not source_fixture.is_dir():
-            raise ValueError(f"{source_fixture}: esperado um diretório regular")
-        target = directory / path.name
-        fixture = target / "fixtures"
-        fixture.mkdir(parents=True)
-        # O validador fixado antecede effect. O builder valida esse campo
-        # antes de removê-lo exclusivamente da cópia de teste.
-        effect_line = f"effect: {metadata['effect']}\n".encode()
-        if action.count(effect_line) != 1:
-            raise ValueError(f"{path}: linha effect incompatível com a cópia de teste")
-        (target / "action.yaml").write_bytes(action.replace(effect_line, b"", 1))
-        (target / "README.md").write_bytes(regular(path / "README.md"))
-        for filename in ("stdout.txt", "expected.json", "parameters.json"):
-            source = source_fixture / filename
-            if filename == "parameters.json" and not source.exists() and not source.is_symlink():
-                continue
-            (fixture / filename).write_bytes(regular(source))
+    directory.mkdir(parents=True, exist_ok=True)
+
+
+def build(source, tag, directory, validator, base, review_dir):
+    if not TAG.fullmatch(tag):
+        raise ValueError("a tag deve ser catalog- seguida do SHA Git completo em minúsculas")
+    checked = list(check_entries(source, validator))
+    if base:
+        check_versions(source, base, checked)
+    index = {"schema_version": 1, "release": tag, "actions": []}
+    for action_id, metadata, action, role, *_ in checked:
+        index["actions"].append({
+            "id": action_id,
+            **metadata,
+            "action_sha256": hashlib.sha256(action).hexdigest(),
+            "role_sha256": hashlib.sha256(role).hexdigest(),
+        })
+    encoded = json_bytes(index)
+    if len(encoded) > MAX_FILE_BYTES:
+        raise ValueError("index.json: excede o limite de 1 MiB")
+    prepare_directory(directory)
+    if review_dir:
+        prepare_directory(review_dir)
+    for action_id, metadata, action, role, notes, sample, result, parameters in checked:
+        (directory / f"{action_id}.yaml").write_bytes(action)
+        (directory / f"{action_id}.role.yaml").write_bytes(role)
+        (directory / f"{action_id}.changes.txt").write_bytes(notes)
+        if review_dir:
+            entry = review_dir / action_id
+            fixtures = entry / "fixtures"
+            fixtures.mkdir(parents=True)
+            (entry / "metadata.json").write_bytes(json_bytes(metadata))
+            (entry / "CHANGELOG.md").write_bytes(notes)
+            (fixtures / "stdout.txt").write_bytes(sample)
+            (fixtures / "expected.json").write_bytes(json_bytes(result))
+            if parameters:
+                (fixtures / "parameters.json").write_bytes(parameters)
+        print(f"{action_id} v{metadata['version']}: amostra {result['status']}")
+    (directory / "index.json").write_bytes(encoded)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1])
     commands = parser.add_subparsers(dest="command", required=True)
-    release = commands.add_parser("build", help="gera index.json e os assets da release")
+    release = commands.add_parser("build", help="valida e gera os assets da release")
     release.add_argument("tag")
     release.add_argument("directory", type=Path)
-    fixtures = commands.add_parser("prepare-fixtures", help="copia os dados para o teste Go fixado")
-    fixtures.add_argument("directory", type=Path)
-    versions = commands.add_parser("check-versions", help="confere versões em relação à revisão base")
-    versions.add_argument("base")
+    release.add_argument("--validator", type=Path, required=True)
+    release.add_argument("--base")
+    release.add_argument("--review-dir", type=Path)
+    pr = commands.add_parser("check-pr", help="confere se o PR altera somente as fontes de uma action")
+    pr.add_argument("base")
     args = parser.parse_args()
     try:
         if args.command == "build":
-            build(args.tag, args.directory)
-        elif args.command == "prepare-fixtures":
-            prepare_fixtures(args.directory)
+            build(args.source.resolve(), args.tag, args.directory, args.validator.resolve(), args.base, args.review_dir)
         else:
-            check_versions(args.base)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            check_pr(args.source.resolve(), args.base)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"Erro: {error}", file=sys.stderr)
         return 1
     return 0

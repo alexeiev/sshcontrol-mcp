@@ -1,6 +1,8 @@
 # Saúde dos hosts Linux
 
-Autor: @alexeiev · [Histórico de versões](CHANGELOG.md)
+Autor: [@alexeiev](https://github.com/alexeiev)
+
+Requisitos: uptime no PATH do usuário SSH em cada host Linux.
 
 Executa `uptime` uma vez por host e retorna o tempo de atividade e a carga média de 1, 5 e 15 minutos. O utilitário precisa estar disponível no `PATH` do usuário SSH. Basta permissão para executar a consulta. O comando de coleta apenas lê dados do sistema.
 
@@ -13,13 +15,15 @@ access: read_only
 tags: [linux, lab]
 ```
 
-## Validar offline
+## Histórico
 
-Execute a partir da raiz do repositório, com o binário `sc` no PATH.
+### 1.0.0
 
-```bash
-sc ai action validate catalog/linux.health/action.yaml
-sc ai action validate catalog/linux.health/action.yaml --sample catalog/linux.health/fixtures/stdout.txt
+- Primeira publicação. Consulta tempo de atividade e carga média em hosts Linux com `uptime`.
+- Inclui uma role de leitura com seleção por tags e uma amostra de saída para validação offline.
+
+## Amostra
+
+```text
+ 14:02:11 up 63 days,  4:27,  0 users,  load average: 0.12, 0.09, 0.08
 ```
-
-A amostra fictícia retorna `ok` e preserva o texto de `uptime`. O [resultado esperado](fixtures/expected.json) registra o envelope do interpretador. Confira as instruções de revisão e instalação no [README do catálogo](../../README.md).

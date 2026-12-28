@@ -1,6 +1,8 @@
 # Uso de CPU dos nós do OpenShift
 
-Autor: @alexeiev · [Histórico de versões](CHANGELOG.md)
+Autor: [@alexeiev](https://github.com/alexeiev)
+
+Requisitos: oc no host administrativo, contexto configurado e acesso de leitura às métricas dos nós.
 
 A action atende ao pedido «Valida o uso nos nós do OpenShift de produção». Executa `oc --context=… adm top nodes` no host administrativo e consulta as métricas do cluster. Usa o percentual inteiro de CPU exibido pelo `oc` e destaca os nós com uso estritamente acima de `cpu_limit`, cujo padrão é 80.
 
@@ -18,14 +20,18 @@ values:
   kube_context: ocp-exemplo
 ```
 
-## Validar offline
+## Histórico
 
-Execute a partir da raiz do repositório, com o binário `sc` no PATH.
+### 1.0.0
 
-```bash
-sc ai action validate catalog/openshift.node_usage/action.yaml
-sc ai action validate catalog/openshift.node_usage/action.yaml --sample catalog/openshift.node_usage/fixtures/stdout.txt
-sc ai action validate catalog/openshift.node_usage/action.yaml --sample catalog/openshift.node_usage/fixtures/stdout.txt --param cpu_limit=81
+- Primeira publicação. Consulta o uso de CPU dos nós com `oc adm top nodes` no contexto indicado pela role.
+- Destaca os nós acima de 80% por padrão, aceita outro limite e sinaliza métricas indisponíveis.
+
+## Amostra
+
+```text
+NAME       CPU(cores)  CPU(%)     MEMORY(bytes)  MEMORY(%)
+worker-a   800m        80%        250Mi          10%
+worker-b   810m        81%        250Mi          10%
+worker-c   <unknown>   <unknown>  <unknown>      <unknown>
 ```
-
-Com o limiar padrão, a amostra fictícia destaca `worker-b` com 81%. `worker-a` fica sem destaque com 80% e a métrica de `worker-c` fica indisponível. Com o limiar de 81%, os três nós ficam sem destaque. A validação da amostra retorna código `1` com status `partial` nos dois casos. O [resultado esperado](fixtures/expected.json) registra o envelope com o limiar padrão. A action relata os nós retornados pelo `oc`. Confira as instruções de revisão e instalação no [README do catálogo](../../README.md).

@@ -2,6 +2,7 @@ name: Catálogo
 
 on:
   pull_request:
+    branches: [review, main]
   push:
     branches: [main]
 
@@ -21,29 +22,61 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: alexeiev/sshControl
-          ref: bb6364da6cb610f3ba0009527088efd11f11e3dc
+          ref: fbe4efda76e81da792b53beb1cddc2d324d8c5f0
           path: sc-validator
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: sc-validator/go.mod
           cache-dependency-path: sc-validator/go.sum
-      - name: Conferir versões das actions
+      - name: Validar as fontes e gerar os artefatos
+        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 scripts/catalog.py check-versions "$BASE_SHA"
-      - name: Validar o índice, as roles e as amostras
+          REVIEW_PR: ${{ github.event_name == 'pull_request' && github.base_ref == 'review' }}
         run: |
-          python3 scripts/catalog.py build "catalog-${GITHUB_SHA}" "${RUNNER_TEMP}/catalog-assets"
-          python3 scripts/catalog.py prepare-fixtures "${RUNNER_TEMP}/catalog-fixtures"
-          mkdir "${RUNNER_TEMP}/validator-catalog"
-          cp sc-validator/catalog/catalog_test.go "${RUNNER_TEMP}/validator-catalog/"
-          cp -R "${RUNNER_TEMP}/catalog-fixtures/." "${RUNNER_TEMP}/validator-catalog/"
-          mv sc-validator/catalog "${RUNNER_TEMP}/pinned-catalog"
-          mv "${RUNNER_TEMP}/validator-catalog" sc-validator/catalog
-          cd sc-validator
-          go run ../scripts/validate_role.go "${RUNNER_TEMP}/catalog-assets"
-          go test ./catalog -run '^TestCatalogFixtures$'
+          catalog_tools="$GITHUB_WORKSPACE/scripts"
+          if [ "$REVIEW_PR" = "true" ]; then
+            # Em PRs de contribuição, execute os scripts da revisão base.
+            mkdir "$RUNNER_TEMP/catalog-tools"
+            git archive "$BASE_SHA" scripts/catalog.py scripts/validate_catalog.go |
+              tar -xf - -C "$RUNNER_TEMP/catalog-tools"
+            catalog_tools="$RUNNER_TEMP/catalog-tools/scripts"
+            python3 "$catalog_tools/catalog.py" --source "$GITHUB_WORKSPACE" check-pr "$BASE_SHA"
+          fi
+          mkdir sc-validator/.catalog-validator
+          cp "$catalog_tools/validate_catalog.go" sc-validator/.catalog-validator/main.go
+          if [ "$REVIEW_PR" != "true" ]; then
+            PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts
+            cp "$catalog_tools/validate_catalog_test.go" sc-validator/.catalog-validator/main_test.go
+          fi
+          (
+            cd sc-validator
+            if [ "$REVIEW_PR" != "true" ]; then
+              go test -mod=readonly ./.catalog-validator
+            fi
+            go build -mod=readonly -o "$RUNNER_TEMP/sc-catalog-validator" ./.catalog-validator
+          )
+          python3 "$catalog_tools/catalog.py" --source "$GITHUB_WORKSPACE" build \
+            "catalog-${GITHUB_SHA}" "${RUNNER_TEMP}/catalog-assets" \
+            --validator "${RUNNER_TEMP}/sc-catalog-validator" \
+            --base "$BASE_SHA" --review-dir "${RUNNER_TEMP}/catalog-review"
+      - name: Disponibilizar prévia do PR
+        if: github.event_name == 'pull_request' && github.base_ref == 'review'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: previa-do-catalogo
+          path: |
+            ${{ runner.temp }}/catalog-assets
+            ${{ runner.temp }}/catalog-review
+          if-no-files-found: error
+      - name: Armazenar arquivos validados da release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: catalogo-release
+          path: ${{ runner.temp }}/catalog-assets/
+          if-no-files-found: error
 
   publish:
     name: Publicar catálogo
@@ -54,11 +87,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Baixar os arquivos validados
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          persist-credentials: false
-      - name: Gerar assets
-        run: python3 scripts/catalog.py build "catalog-${GITHUB_SHA}" "${RUNNER_TEMP}/catalog-assets"
+          name: catalogo-release
+          path: ${{ runner.temp }}/catalog-assets
       - name: Publicar release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -74,4 +107,4 @@ jobs:
             exit 0
           fi
           gh release create "$tag" "${RUNNER_TEMP}/catalog-assets/"* \
-            --target "$GITHUB_SHA" --latest --title "$tag" --generate-notes
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "$tag" --generate-notes
