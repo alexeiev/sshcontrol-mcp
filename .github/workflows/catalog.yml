@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: alexeiev/sshControl
@@ -27,6 +28,10 @@ jobs:
         with:
           go-version-file: sc-validator/go.mod
           cache-dependency-path: sc-validator/go.sum
+      - name: Conferir versões das actions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/catalog.py check-versions "$BASE_SHA"
       - name: Validar o índice, as roles e as amostras
         run: |
           python3 scripts/catalog.py build "catalog-${GITHUB_SHA}" "${RUNNER_TEMP}/catalog-assets"

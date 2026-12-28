@@ -1,6 +1,6 @@
 # Uso de CPU dos nós do OpenShift
 
-Autor: @alexeiev
+Autor: @alexeiev · [Histórico de versões](CHANGELOG.md)
 
 A action atende ao pedido «Valida o uso nos nós do OpenShift de produção». Executa `oc --context=… adm top nodes` no host administrativo e consulta as métricas do cluster. Usa o percentual inteiro de CPU exibido pelo `oc` e destaca os nós com uso estritamente acima de `cpu_limit`, cujo padrão é 80.
 
