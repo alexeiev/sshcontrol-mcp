@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "description": "Mostra o uso de CPU dos nós do OpenShift e destaca os que ultrapassam o limite.",
+  "effect": "read",
+  "requirements": "oc no host administrativo, contexto configurado e acesso de leitura às métricas dos nós.",
+  "author": "alexeiev"
+}

@@ -1,0 +1,62 @@
+name: Catálogo
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Validar catálogo e amostras
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: alexeiev/sshControl
+          ref: bb6364da6cb610f3ba0009527088efd11f11e3dc
+          path: sc-validator
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sc-validator/go.mod
+          cache-dependency-path: sc-validator/go.sum
+      - name: Validar o índice e as amostras
+        run: |
+          python3 scripts/catalog.py build "catalog-${GITHUB_SHA}" "${RUNNER_TEMP}/catalog-assets"
+          python3 scripts/catalog.py prepare-fixtures "${RUNNER_TEMP}/catalog-fixtures"
+          mkdir "${RUNNER_TEMP}/validator-catalog"
+          cp sc-validator/catalog/catalog_test.go "${RUNNER_TEMP}/validator-catalog/"
+          cp -R "${RUNNER_TEMP}/catalog-fixtures/." "${RUNNER_TEMP}/validator-catalog/"
+          mv sc-validator/catalog "${RUNNER_TEMP}/pinned-catalog"
+          mv "${RUNNER_TEMP}/validator-catalog" sc-validator/catalog
+          cd sc-validator
+          go test ./catalog -run '^TestCatalogFixtures$'
+
+  publish:
+    name: Publicar catálogo
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    concurrency: catalog-publication
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Gerar assets
+        run: python3 scripts/catalog.py build "catalog-${GITHUB_SHA}" "${RUNNER_TEMP}/catalog-assets"
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="catalog-${GITHUB_SHA}"
+          gh release create "$tag" "${RUNNER_TEMP}/catalog-assets/"* \
+            --target "$GITHUB_SHA" --latest --title "$tag" --generate-notes

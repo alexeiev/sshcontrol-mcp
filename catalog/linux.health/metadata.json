@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "description": "Mostra há quanto tempo os hosts Linux estão ativos e a carga média.",
+  "effect": "read",
+  "requirements": "uptime no PATH do usuário SSH em cada host Linux.",
+  "author": "alexeiev"
+}

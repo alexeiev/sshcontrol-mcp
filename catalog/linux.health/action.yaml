@@ -1,0 +1,6 @@
+schema_version: 1
+id: linux.health
+effect: read
+description: "Mostra há quanto tempo os hosts Linux estão ativos e a carga média."
+target: linux-fleet
+command: ["uptime"]

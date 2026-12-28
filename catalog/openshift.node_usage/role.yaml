@@ -1,0 +1,5 @@
+access: read_only
+host: ocp-admin-exemplo
+jump_host: bastion-exemplo
+values:
+  kube_context: ocp-exemplo
