@@ -1,8 +1,12 @@
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import catalog
 
@@ -62,6 +66,83 @@ class ReadmeTests(unittest.TestCase):
     def test_ignora_instrucoes_ocultas(self):
         readme = README.split("## Amostra", 1)[0] + "<!--\n## Amostra\n-->\n"
         self.assertEqual(catalog.readme_data(readme.encode(), "linux.exemplo")[-2:], (None, None))
+
+
+class CatalogTableTests(unittest.TestCase):
+    def test_ordena_links_e_escapa_descricao(self):
+        table = catalog.catalog_table({"schema_version": 1, "actions": [
+            {"id": "linux.write", "author": "equipe-exemplo", "effect": "write", "description": "Ajusta valores."},
+            {"id": "linux.read", "author": "exemplo", "effect": "read", "description": "Lê A | B\ne <C>."},
+        ]})
+        lines = table.splitlines()
+        self.assertEqual(lines[0], "| Action | Autor | Permissão | Descrição |")
+        self.assertEqual(lines[2], "| [`linux.read`](catalog/linux.read/README.md) | [@exemplo](https://github.com/exemplo) | Leitura | Lê A \\| B e &lt;C&gt;. |")
+        self.assertIn("| Escrita | Ajusta valores. |", lines[3])
+
+    def test_conferencia_mostra_diff_e_sincronizacao_preserva_o_restante(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            readme = root / "README.md"
+            index = root / "index.json"
+            prefix = "# Catálogo\n\n" + catalog.CATALOG_START + "\n"
+            middle = catalog.CATALOG_END + "\n\n## Contribuir\nTexto manual.\n\n## Contribuidores\n\n"
+            middle += catalog.CONTRIBUTORS_START + "\n"
+            suffix = catalog.CONTRIBUTORS_END + "\n\nRodapé.\n"
+            original = prefix + "\n| linha antiga |\n\n" + middle + "\n| ranking antigo |\n\n" + suffix
+            readme.write_text(original, encoding="utf-8")
+            index.write_bytes(catalog.json_bytes({"schema_version": 1, "actions": [
+                {"id": "linux.new", "author": "exemplo", "effect": "read", "description": "Consulta nova."},
+            ]}))
+            difference = StringIO()
+            with redirect_stderr(difference), self.assertRaisesRegex(ValueError, "fora de sincronia"):
+                catalog.sync_readme(root, index, check=True)
+            self.assertIn("-| linha antiga |", difference.getvalue())
+            self.assertIn("+| [`linux.new`]", difference.getvalue())
+            self.assertIn("-| ranking antigo |", difference.getvalue())
+            self.assertEqual(readme.read_text(encoding="utf-8"), original)
+
+            with redirect_stdout(StringIO()), patch.object(catalog, "github_display_name", return_value="Pessoa | <Exemplo>") as fetch:
+                catalog.sync_readme(root, index, check=False, fetch_names=True)
+                fetch.assert_called_once_with("exemplo")
+                fetch.reset_mock()
+                catalog.sync_readme(root, index, check=True)
+                catalog.sync_readme(root, index, check=False, fetch_names=True)
+                fetch.assert_not_called()
+            updated = readme.read_text(encoding="utf-8")
+            self.assertTrue(updated.startswith(prefix) and updated.endswith(suffix))
+            self.assertIn(middle, updated)
+            self.assertIn(r"| Pessoa \| &lt;Exemplo&gt; |", updated)
+            self.assertEqual(json.loads((root / "contributors.json").read_bytes()), {"exemplo": "Pessoa | <Exemplo>"})
+            readme.write_text(updated.replace("🥇 1º", "🥈 2º"), encoding="utf-8")
+            with redirect_stderr(StringIO()), self.assertRaisesRegex(ValueError, "fora de sincronia"):
+                catalog.sync_readme(root, index, check=True)
+
+    def test_ranking_conta_actions_por_login_e_compartilha_lugares_em_empate(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            readme = root / "README.md"
+            index = root / "index.json"
+            readme.write_text("\n".join((
+                catalog.CATALOG_START, catalog.CATALOG_END,
+                catalog.CONTRIBUTORS_START, catalog.CONTRIBUTORS_END, "",
+            )), encoding="utf-8")
+            authors = ["Eva", "eva", "eva", "ana", "ana", "bia", "bia", "caio", "caio", "caio", "caio",
+                       "davi", "davi", "davi", "davi", "davi", "maria"]
+            index.write_bytes(catalog.json_bytes({"schema_version": 1, "actions": [
+                {"id": f"linux.consulta_{i}", "author": login, "effect": "read", "description": "Consulta."}
+                for i, login in enumerate(authors)
+            ]}))
+            with redirect_stdout(StringIO()):
+                catalog.sync_readme(root, index, check=False)
+            ranking = readme.read_text(encoding="utf-8").split(catalog.CONTRIBUTORS_START)[1]
+            rows = [line for line in ranking.splitlines() if "<img " in line]
+            for row, (position, login, count) in zip(rows, (
+                ("🥇 1º", "davi", 5), ("🥈 2º", "caio", 4), ("🥉 3º", "eva", 3),
+                ("4º", "ana", 2), ("4º", "bia", 2), ("5º", "maria", 1),
+            ), strict=True):
+                self.assertTrue(row.startswith(f"| {position} |"))
+                self.assertIn(f'<img src="https://github.com/{login}.png?size=48" width="24" height="24"', row)
+                self.assertTrue(row.endswith(f"| {login} | [@{login}](https://github.com/{login}) | {count} |"))
 
 
 class ReviewTests(unittest.TestCase):

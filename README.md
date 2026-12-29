@@ -1,9 +1,13 @@
 # Catálogo público de actions do sshControl
 
+<!-- catalog-table:start -->
+
 | Action | Autor | Efeito | O que coleta |
 | --- | --- | --- | --- |
 | [`linux.health`](catalog/linux.health/README.md) | [@alexeiev](https://github.com/alexeiev) | Leitura | Tempo de atividade e carga média em hosts Linux. |
 | [`openshift.node_usage`](catalog/openshift.node_usage/README.md) | [@alexeiev](https://github.com/alexeiev) | Leitura | CPU dos nós do OpenShift, com destaque acima de um limite ajustável. |
+
+<!-- catalog-table:end -->
 
 ## Consultar e instalar
 
@@ -26,5 +30,15 @@ python3 scripts/new-action.py linux.disk_usage
 ```
 
 Abra o PR para `review`. A CI gera a prévia dos artefatos, e a publicação acontece em `main`. [Guia de contribuição](CONTRIBUTING.md)
+
+## Contribuidores
+
+Ranking por número de actions publicadas no catálogo. Cada colaborador aparece uma vez.
+
+<!-- contributors-table:start -->
+
+<!-- contributors-table:end -->
+
+🥇 Ouro · 🥈 Prata · 🥉 Bronze
 
 [Licença GPLv3](LICENSE)
