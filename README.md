@@ -2,10 +2,11 @@
 
 <!-- catalog-table:start -->
 
-| Action | Autor | Efeito | O que coleta |
+| Action | Autor | Permissão | Descrição |
 | --- | --- | --- | --- |
-| [`linux.health`](catalog/linux.health/README.md) | [@alexeiev](https://github.com/alexeiev) | Leitura | Tempo de atividade e carga média em hosts Linux. |
-| [`openshift.node_usage`](catalog/openshift.node_usage/README.md) | [@alexeiev](https://github.com/alexeiev) | Leitura | CPU dos nós do OpenShift, com destaque acima de um limite ajustável. |
+| [`linux.connected_users`](catalog/linux.connected_users/README.md) | [@alexeiev](https://github.com/alexeiev) | Leitura | Conta nomes distintos de usuários com sessões registradas por who em cada host Linux. |
+| [`linux.health`](catalog/linux.health/README.md) | [@alexeiev](https://github.com/alexeiev) | Leitura | Mostra há quanto tempo os hosts Linux estão ativos e a carga média. |
+| [`openshift.node_usage`](catalog/openshift.node_usage/README.md) | [@alexeiev](https://github.com/alexeiev) | Leitura | Mostra o uso de CPU dos nós do OpenShift e destaca os que ultrapassam o limite. |
 
 <!-- catalog-table:end -->
 
@@ -36,6 +37,10 @@ Abra o PR para `review`. A CI gera a prévia dos artefatos, e a publicação aco
 Ranking por número de actions publicadas no catálogo. Cada colaborador aparece uma vez.
 
 <!-- contributors-table:start -->
+
+| Lugar | Foto | Nome | GitHub | Actions publicadas |
+| :---: | :---: | --- | --- | ---: |
+| 🥇 1º | <a href="https://github.com/alexeiev"><img src="https://github.com/alexeiev.png?size=48" width="24" height="24" alt="Foto de @alexeiev"></a> | Alexeiev Farias de Araújo | [@alexeiev](https://github.com/alexeiev) | 3 |
 
 <!-- contributors-table:end -->
 
