@@ -58,4 +58,6 @@ Se a CI falhar, confira a mensagem do job **Validar catálogo e amostras**. Os p
 
 ## Publicação pelos mantenedores
 
-Ao ativar o fluxo, crie `review` a partir do commit de `main` que já contém os scripts e as actions no formato de três arquivos. Os mantenedores revisam as contribuições em `review` e abrem um PR de `review` para `main` quando as entradas estiverem prontas. A publicação ocorre após o merge em `main`, usando os arquivos validados nesse commit. O formato da release é o mesmo consumido por `sc ai catalog`.
+Depois de integrar uma contribuição em `review`, aguarde o job **Sincronizar README em review**. Ele atualiza a tabela de actions e o ranking de contribuidores com os metadados validados. A CI consulta o nome público de novos autores no GitHub e registra o resultado em `contributors.json`. Quando o nome estiver indisponível, o ranking exibe o login. O restante do README pode ser editado normalmente.
+
+Abra o PR de `review` para `main` depois da sincronização. A CI reconstrói as duas tabelas a partir do índice gerado e dos nomes registrados, e mostra as diferenças se alguma estiver desatualizada. A mesma verificação roda em `main` antes de publicar a release consumida por `sc ai catalog`.

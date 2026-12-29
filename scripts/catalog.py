@@ -2,7 +2,10 @@
 """Valida as fontes das actions e gera os arquivos da publicação."""
 
 import argparse
+from collections import Counter
+import difflib
 import hashlib
+import html
 import json
 from pathlib import Path
 import re
@@ -25,6 +28,12 @@ REVIEW_SECTIONS = {"Histórico", "Amostra", "Parâmetros da amostra"}
 MAX_FILE_BYTES = 1 << 20
 MAX_CHANGELOG_BYTES = 32 << 10
 MAX_VERSION_LENGTH = 170
+CATALOG_START = "<!-- catalog-table:start -->"
+CATALOG_END = "<!-- catalog-table:end -->"
+CONTRIBUTORS_START = "<!-- contributors-table:start -->"
+CONTRIBUTORS_END = "<!-- contributors-table:end -->"
+PERMISSIONS = {"read": "Leitura", "write": "Escrita"}
+MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 
 
 def regular(path, limit=MAX_FILE_BYTES):
@@ -39,6 +48,134 @@ def regular(path, limit=MAX_FILE_BYTES):
 
 def json_bytes(value):
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def markdown_cell(text):
+    text = html.escape(" ".join(text.split()), quote=False)
+    return re.sub(r"([\\|`*_\[\]~])", r"\\\1", text)
+
+
+def catalog_table(index):
+    if not isinstance(index, dict) or index.get("schema_version") != 1 or not isinstance(index.get("actions"), list):
+        raise ValueError("esperado um índice do catálogo com schema_version 1")
+    rows = {}
+    for action in index["actions"]:
+        if not isinstance(action, dict):
+            raise ValueError("entrada inválida no índice do catálogo")
+        action_id, author, effect, description = (action.get(field) for field in ("id", "author", "effect", "description"))
+        if (not all(isinstance(value, str) for value in (action_id, author, effect, description))
+                or not ID.fullmatch(action_id) or not re.fullmatch(LOGIN, author)
+                or effect not in PERMISSIONS or not description.strip()):
+            raise ValueError("entrada com metadados inválidos no índice do catálogo")
+        if action_id in rows:
+            raise ValueError(f"ID repetido no índice: {action_id}")
+        rows[action_id] = (
+            f"| [`{action_id}`](catalog/{action_id}/README.md) | [@{author}](https://github.com/{author}) "
+            f"| {PERMISSIONS[effect]} | {markdown_cell(description)} |\n"
+        )
+    header = "| Action | Autor | Permissão | Descrição |\n| --- | --- | --- | --- |\n"
+    return header + "".join(rows[action_id] for action_id in sorted(rows))
+
+
+def contributors_table(counts, names):
+    rows = ["| Lugar | Foto | Nome | GitHub | Actions publicadas |\n", "| :---: | :---: | --- | --- | ---: |\n"]
+    rank = 0
+    previous_count = None
+    for login, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+        if count != previous_count:
+            rank += 1
+            previous_count = count
+        medal = MEDALS.get(rank, "")
+        place = f"{medal} {rank}º" if medal else f"{rank}º"
+        profile = f"https://github.com/{login}"
+        photo = (f'<a href="{profile}"><img src="{profile}.png?size=48" width="24" height="24" '
+                 f'alt="Foto de @{login}"></a>')
+        name = markdown_cell(names.get(login, login))
+        rows.append(f"| {place} | {photo} | {name} | [@{login}]({profile}) | {count} |\n")
+    return "".join(rows)
+
+
+def read_contributor_names(path):
+    if not path.exists() and not path.is_symlink():
+        return None
+    names = json.loads(regular(path))
+    if not isinstance(names, dict) or any(
+        not re.fullmatch(LOGIN, login) or login != login.lower()
+        or not isinstance(name, str) or not name.strip()
+        for login, name in names.items()
+    ):
+        raise ValueError("contributors.json deve mapear logins em minúsculas para nomes públicos")
+    return names
+
+
+def github_display_name(login):
+    try:
+        response = subprocess.run(
+            ["gh", "api", f"users/{login}", "--jq", ".name // .login"],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        print(f"Aviso: nome público de @{login} indisponível. Usando o login nesta execução.", file=sys.stderr)
+        return None
+    return " ".join(response.stdout.split()) or login
+
+
+def replace_readme_tables(original, tables):
+    lines = original.splitlines(keepends=True)
+    updated = []
+    last_end = 0
+    for opening, closing, table in tables:
+        starts = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == opening]
+        ends = [i for i, line in enumerate(lines) if line.rstrip("\r\n") == closing]
+        if len(starts) != 1 or len(ends) != 1 or not last_end <= starts[0] < ends[0]:
+            raise ValueError("README.md deve conter os blocos catalog-table e contributors-table, nessa ordem")
+        updated.extend(lines[last_end:starts[0] + 1])
+        updated.extend(("\n", table, "\n"))
+        last_end = ends[0]
+    updated.extend(lines[last_end:])
+    return "".join(updated)
+
+
+def sync_readme(source, index_path, check, fetch_names=False):
+    readme = source / "README.md"
+    original = regular(readme).decode("utf-8")
+    index = json.loads(regular(index_path))
+    table = catalog_table(index)
+    counts = Counter(action["author"].lower() for action in index["actions"])
+    names_path = source / "contributors.json"
+    saved_names = read_contributor_names(names_path)
+    names = {login: name for login, name in (saved_names or {}).items() if login in counts}
+    if fetch_names:
+        for login in sorted(counts.keys() - names.keys()):
+            name = github_display_name(login)
+            if name is not None:
+                names[login] = name
+    updated = replace_readme_tables(original, (
+        (CATALOG_START, CATALOG_END, table),
+        (CONTRIBUTORS_START, CONTRIBUTORS_END, contributors_table(counts, names)),
+    ))
+    encoded = updated.encode("utf-8")
+    if len(encoded) > MAX_FILE_BYTES:
+        raise ValueError("README.md gerado excede o limite de 1 MiB")
+    if updated == original and names == saved_names:
+        print("Tabelas do README sincronizadas com o catálogo.")
+        return
+    if check:
+        diff = difflib.unified_diff(
+            original.splitlines(keepends=True), updated.splitlines(keepends=True),
+            fromfile="README.md atual", tofile="README.md gerado",
+        )
+        sys.stderr.writelines(diff)
+        if saved_names is None:
+            print("Falta gerar contributors.json.", file=sys.stderr)
+        elif names != saved_names:
+            print("contributors.json contém autores que saíram do catálogo.", file=sys.stderr)
+        raise ValueError("as tabelas do README estão fora de sincronia com o índice gerado")
+    if names != saved_names:
+        names_path.write_bytes(json_bytes(dict(sorted(names.items()))))
+    if updated != original:
+        readme.write_bytes(encoded)
+    print("Tabelas do README atualizadas.")
 
 
 def version_tuple(version):
@@ -312,12 +449,19 @@ def main():
     release.add_argument("--review-dir", type=Path)
     pr = commands.add_parser("check-pr", help="confere se o PR altera somente as fontes de uma action")
     pr.add_argument("base")
+    readme = commands.add_parser("sync-readme", help="sincroniza as tabelas do README com o índice validado")
+    readme.add_argument("index", type=Path)
+    mode = readme.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="confere as tabelas sem gravar arquivos")
+    mode.add_argument("--fetch-names", action="store_true", help="consulta nomes públicos ainda ausentes no GitHub")
     args = parser.parse_args()
     try:
         if args.command == "build":
             build(args.source.resolve(), args.tag, args.directory, args.validator.resolve(), args.base, args.review_dir)
-        else:
+        elif args.command == "check-pr":
             check_pr(args.source.resolve(), args.base)
+        else:
+            sync_readme(args.source.resolve(), args.index, args.check, fetch_names=args.fetch_names)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"Erro: {error}", file=sys.stderr)
         return 1

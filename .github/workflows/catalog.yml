@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [review, main]
   push:
-    branches: [main]
+    branches: [review, main]
 
 permissions: {}
 
@@ -61,6 +61,9 @@ jobs:
             "catalog-${GITHUB_SHA}" "${RUNNER_TEMP}/catalog-assets" \
             --validator "${RUNNER_TEMP}/sc-catalog-validator" \
             --base "$BASE_SHA" --review-dir "${RUNNER_TEMP}/catalog-review"
+      - name: Conferir as tabelas do README
+        if: (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        run: python3 scripts/catalog.py sync-readme "${RUNNER_TEMP}/catalog-assets/index.json" --check
       - name: Disponibilizar prévia do PR
         if: github.event_name == 'pull_request' && github.base_ref == 'review'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -77,6 +80,59 @@ jobs:
           name: catalogo-release
           path: ${{ runner.temp }}/catalog-assets/
           if-no-files-found: error
+      - name: Armazenar índice validado para o README
+        if: github.event_name == 'push' && github.ref == 'refs/heads/review'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: indice-do-catalogo-review
+          path: ${{ runner.temp }}/catalog-assets/index.json
+          if-no-files-found: error
+
+  sync_readme:
+    name: Sincronizar README em review
+    if: github.event_name == 'push' && github.ref == 'refs/heads/review'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: true
+      - name: Baixar o índice validado
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: indice-do-catalogo-review
+          path: ${{ runner.temp }}/review-index
+      - name: Atualizar as tabelas na branch review
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          review_tip() {
+            git ls-remote --exit-code origin refs/heads/review | cut -f1
+          }
+          tip=$(review_tip)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "review avançou. A execução da revisão mais recente atualizará as tabelas."
+            exit 0
+          fi
+          python3 scripts/catalog.py sync-readme "${RUNNER_TEMP}/review-index/index.json" --fetch-names
+          git add -- README.md contributors.json
+          if git diff --cached --quiet -- README.md contributors.json; then
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'Atualiza as tabelas do catálogo e de contribuidores'
+          if ! git push origin HEAD:refs/heads/review; then
+            tip=$(review_tip)
+            if [ "$tip" = "$GITHUB_SHA" ]; then
+              exit 1
+            fi
+            echo "review avançou durante a atualização. A revisão mais recente será processada separadamente."
+          fi
 
   publish:
     name: Publicar catálogo
